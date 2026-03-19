@@ -1,0 +1,346 @@
+import sqlite3
+from datetime import datetime
+from hashlib import sha256
+
+conn = sqlite3.connect('ultimate_biblio_master.db')
+cursor = conn.cursor()
+
+
+cursor.execute(''' 
+CREATE TABLE IF NOT EXISTS usuarios (
+    usuario_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    cpf INT NOT NULL,
+    telefone INT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    senha TEXT NOT NULL
+)
+''')
+
+cursor.execute(''' 
+CREATE TABLE IF NOT EXISTS roles (
+    usuario_id INTEGER,
+    role TEXT NOT NULL CHECK(role IN ('usuario', 'admin', 'master')),
+    PRIMARY KEY (usuario_id, role),
+    FOREIGN KEY (usuario_id) REFERENCES usuarios (usuario_id)
+)
+''')
+
+cursor.execute(''' 
+CREATE TABLE IF NOT EXISTS livros (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    titulo TEXT NOT NULL,
+    autor TEXT NOT NULL,
+    paginas INT NOT NULL,
+    categoria TEXT NOT NULL,
+    disponivel INTEGER NOT NULL CHECK(disponivel IN (0, 1))
+)
+''')
+
+cursor.execute(''' 
+CREATE TABLE IF NOT EXISTS contas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    usuario_id INTEGER NOT NULL,
+    livro_id INTEGER NOT NULL,
+    data_emprestimo DATE,
+    data_devolucao DATE,
+    FOREIGN KEY (usuario_id) REFERENCES usuarios (usuario_id),
+    FOREIGN KEY (livro_id) REFERENCES livros (id)
+)
+''')
+
+cursor.execute(''' 
+CREATE TABLE IF NOT EXISTS relatorios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_livro INTEGER,
+    titulo_livro TEXT,
+    data_emprestimo DATE,
+    usuario TEXT,
+    FOREIGN KEY (id_livro) REFERENCES livros (id)
+)
+''')
+conn.commit()
+
+
+def listar_todos_usuarios():
+    cursor.execute('SELECT * FROM usuarios')
+    resultado = cursor.fetchall()
+    if resultado:
+        print('***** Lista de todos os usuários *****')
+        for linha in resultado:
+            print('\nRegistro:')
+            print('ID:', linha[0])
+            print('Nome:', linha[1])
+            print('CPF:', linha[2])
+            print('Telefone:', linha[3])
+            print('E-mail:', linha[4])
+            print('Senha:', linha[5])
+
+
+def adc_livro():
+    print('\n      ***** Adicionar livro *****')
+    option = input('\nDeseja cadastrar um livro?:\n1-SIM\n2-NÃO')
+    if option == '1':
+        print('\n***** Cadastro de novo livro *****')
+        nome_livro = input('Qual o Título do Livro?')
+        autor_livro = input('Quem é o Autor do Livro?')
+        paginas_livro = input('Quantas Páginas tem o Livro?')
+        categoria_livro = input('Qual a categoria do Livro?')
+        disponibilidade = input('Disponibilidade: (0 - Indisponível, 1 - Disponível)')
+        confirma_cadastro = input('Deseja confirmar o cadastro deste livro? \n1-SIM\n2-NÃO')
+        if confirma_cadastro == '1' or confirma_cadastro.upper() == 'S':
+            cursor.execute('''INSERT INTO livros (titulo, autor, paginas, categoria, disponivel) VALUES (?, ?, ?, ?, ?)''',
+                           (nome_livro, autor_livro, paginas_livro, categoria_livro, disponibilidade))
+            conn.commit()
+            print('Livro cadastrado com sucesso!')
+        else:
+            print('Não foi possível cadastrar o livro!')
+
+
+def menu_principal():
+    print('###############################################################')
+    print('#                                                             #')
+    print('#                      BiblioMaster                           #')
+    print('#                                                             #')
+    print('#                       Bem-Vindo!                            #')
+    print('###############################################################')
+
+    selection = input('\n        Por onde deseja começar?\n1-Consultar livros\n2-Cadastrar usuário\n3-Login\n')
+    if selection == '1':
+        listar_todos_livros()
+        menu_principal()
+    elif selection == '2':
+        autenticar_user()
+    elif selection == '3':
+        autenticar_user()
+
+def listar_todos_livros():
+    cursor.execute(''' 
+    SELECT * FROM livros 
+    ''')
+    livros = cursor.fetchall()
+    if livros:
+        print("\n--- Catálogo de Livros ---\n")
+        for livro in livros:
+            print(f'ID: {livro[0]}\n Título: {livro[1]}\n Autor: {livro[2]}\n Disponibilidade: {"Disponível" if livro[5] == 1 else "Indisponível"}')
+    else:
+        print("Nenhum livro encontrado.")
+
+
+def registrar_emprestimo(id_livro, titulo_livro, usuario_email):
+    data_emprestimo = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+    cursor.execute(''' 
+    INSERT INTO relatorios (id_livro, titulo_livro, data_emprestimo, usuario)
+    VALUES (?, ?, ?, ?)
+    ''', (id_livro, titulo_livro, data_emprestimo, usuario_email))
+
+    cursor.execute(''' 
+    SELECT usuario_id FROM usuarios WHERE email = ?
+    ''', (usuario_email,))
+    usuario_id = cursor.fetchone()
+
+    if usuario_id:
+        usuario_id = usuario_id[0]
+        cursor.execute(''' 
+        INSERT INTO contas (usuario_id, livro_id, data_emprestimo)
+        VALUES (?, ?, ?)
+        ''', (usuario_id, id_livro, data_emprestimo))
+
+        cursor.execute('UPDATE livros SET disponivel = 0 WHERE id = ?', (id_livro,))
+        conn.commit()
+        print(f'Empréstimo registrado: {titulo_livro} para {usuario_email} em {data_emprestimo}')
+    else:
+        print('Usuário não encontrado.')
+
+# Função para devolver um livro
+def devolver_livro(id_livro, usuario_email):
+    data_devolucao = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+    cursor.execute(''' 
+    SELECT usuario_id FROM usuarios WHERE email = ?
+    ''', (usuario_email,))
+    usuario_id = cursor.fetchone()
+
+    if usuario_id:
+        usuario_id = usuario_id[0]
+        cursor.execute(''' 
+        UPDATE contas SET data_devolucao = ? 
+        WHERE usuario_id = ? AND livro_id = ? AND data_devolucao IS NULL
+        ''', (data_devolucao, usuario_id, id_livro))
+
+        cursor.execute('UPDATE livros SET disponivel = 1 WHERE id = ?', (id_livro,))
+        conn.commit()
+        print(f'Livro ID {id_livro} devolvido por {usuario_email} em {data_devolucao}')
+    else:
+        print('Usuário não encontrado.')
+
+
+def autenticar_user():
+    email = input('Insira seu e-mail: ')
+    senha = input('Insira a senha: ')
+    senha = sha256(senha.encode('utf-8')).hexdigest()
+
+    cursor.execute(''' 
+    SELECT usuario_id, nome FROM usuarios WHERE email = ? AND senha = ?
+    ''', (email, senha))
+    usuario = cursor.fetchone()
+
+    if usuario:
+        usuario_id, nome = usuario
+
+        cursor.execute(''' 
+        SELECT role FROM roles WHERE usuario_id = ?
+        ''', (usuario_id,))
+        role = cursor.fetchone()
+
+        if role:
+            privilegio = role[0]
+            print(f'Login bem-sucedido! Bem-vindo, {nome} (Privilégio: {privilegio})!')
+
+            if privilegio == 'admin':
+                menu_master()
+            elif privilegio == 'master':
+                menu_master()
+            else:
+                menu_usuario(email)
+        else:
+            print('Erro: Privilégio do usuário não encontrado.')
+    else:
+        print('\n     Usuário ou senha incorretos!\n')
+
+    menu_principal()
+
+def gerar_relatorio():
+    cursor.execute(''' 
+    SELECT * FROM relatorios 
+    ''')
+    relatorios = cursor.fetchall()
+    if relatorios:
+        print("\n--- Relatório de Empréstimos ---")
+        for relatorio in relatorios:
+            print(f'ID Livro: {relatorio[1]}, Título: {relatorio[2]}, Usuário: {relatorio[4]}, Data de Empréstimo: {relatorio[3]}')
+    else:
+        print("Nenhum relatório encontrado.")
+
+def menu_master():
+    while True:
+        print('\n--- Menu Master ---')
+        print('1. Adicionar usuário')
+        print('2. Remover usuário')
+        print('3. Gerar relatório de empréstimos')
+        print('4. Lista de usuários')
+        print('5. Lista de livros')
+        print('6. Adicionar livro')
+        print('7. Sair')
+        opcao = input('Escolha uma opção: ')
+
+        if opcao == '1':
+            nome = input('Nome do usuário: ')
+            cpf = input('CPF do usuário: ')
+            telefone = input('Telefone com DDD: ')
+            email = input('Email do usuário: ')
+            senha = input('Senha: ')
+            role = input('Role (usuario/admin/master): ')
+            senha = sha256(senha.encode('utf-8')).hexdigest()
+            while role not in ('usuario', 'admin', 'master'):
+                print('Role inválida! Por favor, insira uma role válida.')
+                role = input('Role (usuario/admin/master): ')
+
+            confirma_cad = input('Deseja confirmar o cadastro:\n1-SIM\n2-NÃO')
+            if confirma_cad == '1' or confirma_cad == 's':
+                cursor.execute(''' 
+                INSERT INTO usuarios (nome, cpf, telefone, email, senha)
+                VALUES (?, ?, ?, ?, ?)
+                ''', (nome, cpf, telefone, email, senha))
+                conn.commit()
+
+                usuario_id = cursor.lastrowid
+                cursor.execute(''' 
+                INSERT INTO roles (usuario_id, role)
+                VALUES (?, ?)
+                ''', (usuario_id, role))
+                conn.commit()
+                print('Usuário adicionado com sucesso!')
+        elif opcao == '2':
+            email = input('Email do usuário a ser removido: ')
+            confirma_remocao = input('Deseja confirmar a exclusão deste usuário?: \n1-SIM\n2-NÃO')
+            if confirma_remocao == '1' or confirma_remocao == 's':
+                cursor.execute(''' 
+                DELETE FROM usuarios WHERE email = ?
+                ''', (email,))
+                conn.commit()
+                print('Usuário removido com sucesso!')
+        elif opcao == '3':
+            gerar_relatorio()
+        elif opcao == '4':
+            listar_todos_usuarios()
+        elif opcao == '5':
+            listar_todos_livros()
+        elif opcao == '6':
+            adc_livro()
+        elif opcao == '7':
+            break
+        else:
+            print('Opção inválida!')
+
+
+def menu_usuario(usuario_email):
+    while True:
+        print('\n--- Menu do Usuário ---')
+        print('1. Consultar catálogo de livros')
+        print('2. Solicitar empréstimo de livro')
+        print('3. Devolver livro')
+        print('4. Sair')
+        opcao = input('Escolha uma opção: ')
+
+        if opcao == '1':
+            listar_todos_livros()
+        elif opcao == '2':
+            titulo_livro = input('Informe o título do livro para emprestar: ')
+            cursor.execute(''' 
+            SELECT id, titulo, autor FROM livros WHERE titulo LIKE ? AND disponivel = 1
+            ''', ('%' + titulo_livro + '%',))
+            livros = cursor.fetchall()
+            if livros:
+                print('Livros disponíveis:')
+                for livro in livros:
+                    print(f'ID: {livro[0]}, Título: {livro[1]}, Autor: {livro[2]}')
+                livro_id = input('Digite o ID do livro que deseja emprestar: ')
+                cursor.execute('SELECT titulo FROM livros WHERE id = ?', (livro_id,))
+                livro = cursor.fetchone()
+                if livro:
+                    registrar_emprestimo(livro_id, livro[0], usuario_email)
+                else:
+                    print('Livro não encontrado.')
+            else:
+                print('Nenhum livro disponível encontrado.')
+        elif opcao == '3':
+            titulo_livro = input('Informe o título do livro para devolver: ')
+            cursor.execute(''' 
+            SELECT id, titulo FROM livros WHERE titulo LIKE ? AND disponivel = 0
+            ''', ('%' + titulo_livro + '%',))
+            livros = cursor.fetchall()
+            if livros:
+                print('Livros emprestados:')
+                for livro in livros:
+                    print(f'ID: {livro[0]}, Título: {livro[1]}')
+                livro_id = input('Digite o ID do livro que deseja devolver: ')
+                cursor.execute('SELECT titulo FROM livros WHERE id = ?', (livro_id,))
+                livro = cursor.fetchone()
+                if livro:
+                    devolver_livro(livro_id, usuario_email)
+                else:
+                    print('Livro não encontrado.')
+            else:
+                print('Nenhum livro emprestado encontrado.')
+        elif opcao == '4':
+            print('Saindo...')
+            break
+        else:
+            print('Opção inválida.')
+
+
+menu_principal()
+
+
